@@ -96,6 +96,9 @@
             btn.addEventListener('click', function() {
                 const mode = this.getAttribute('data-mode');
                 setScanMode(mode);
+                if (manualCodeInput) {
+                    manualCodeInput.focus({ preventScroll: true });
+                }
             });
         });
 
@@ -134,25 +137,72 @@
 
             const savedMode = localStorage.getItem('last_scan_mode') || 'in';
             setScanMode(savedMode);
+
+            if (manualCodeInput) {
+                manualCodeInput.focus({ preventScroll: true });
+            }
         });
 
         // Save shift selection to localStorage
         shiftDropdown.addEventListener('change', function() {
             localStorage.setItem('last_active_shift_id', this.value);
+            if (manualCodeInput) {
+                manualCodeInput.focus({ preventScroll: true });
+            }
         });
 
-        // Manual Input Logic
+        // Manual & Hardware Barcode Scanner Input Logic
         const manualCodeInput = document.getElementById('manual_code');
         const manualSubmitBtn = document.getElementById('btn-manual-submit');
         let scanTimer = null;
-        const UUID_LENGTH = 36;
+        let lastInputTime = 0;
+        let fastKeyCount = 0;
+        let lastValueLength = 0;
+        let lastAutoSubmittedAt = 0;
+        let lastScanSource = 'camera';
 
-        manualSubmitBtn.addEventListener('click', function() {
+        let globalBuffer = '';
+        let globalLastKeyTime = 0;
+        let globalFastKeyCount = 0;
+        let globalScanTimer = null;
+
+        const UUID_LENGTH = 36;
+        const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const SCAN_CHAR_INTERVAL_MS = 100; // Interval antar karakter dari mesin barcode
+        const SCAN_IDLE_SUBMIT_MS = 180;   // Jeda tunggu setelah karakter terakhir (untuk scanner tanpa Enter)
+
+        function resetManualTracker() {
+            if (scanTimer) {
+                clearTimeout(scanTimer);
+                scanTimer = null;
+            }
+            lastInputTime = 0;
+            fastKeyCount = 0;
+            lastValueLength = 0;
+        }
+
+        function resetGlobalTracker() {
+            if (globalScanTimer) {
+                clearTimeout(globalScanTimer);
+                globalScanTimer = null;
+            }
+            globalBuffer = '';
+            globalLastKeyTime = 0;
+            globalFastKeyCount = 0;
+        }
+
+        function submitManualCode(isAuto = false) {
             const code = manualCodeInput.value.trim();
+            resetManualTracker();
+
             if (code) {
+                manualCodeInput.value = '';
+                if (isAuto) {
+                    lastAutoSubmittedAt = Date.now();
+                }
+                lastScanSource = 'hardware';
                 processScan(code);
-                manualCodeInput.value = ''; // clear input after submit
-            } else {
+            } else if (!isAuto) {
                 if (typeof Swal !== 'undefined') {
                     Swal.fire({
                         icon: 'warning',
@@ -165,27 +215,159 @@
                     alert('Silakan masukkan kode unik terlebih dahulu!');
                 }
             }
+        }
+
+        function flushGlobalScan(isAuto = true) {
+            const code = globalBuffer.trim();
+            resetGlobalTracker();
+
+            if (code) {
+                manualCodeInput.value = '';
+                resetManualTracker();
+                if (isAuto) {
+                    lastAutoSubmittedAt = Date.now();
+                }
+                lastScanSource = 'hardware';
+                processScan(code);
+            }
+        }
+
+        manualSubmitBtn.addEventListener('click', function() {
+            submitManualCode(false);
         });
 
-        // Otomatis Enter
-        manualCodeInput.addEventListener('keypress', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                manualSubmitBtn.click();
+        // Deteksi otomatis input di box manual (mendukung scanner dengan Enter, Tab, Paste, maupun tanpa Enter)
+        manualCodeInput.addEventListener('input', function(e) {
+            if (scanTimer) {
+                clearTimeout(scanTimer);
+                scanTimer = null;
+            }
+
+            const rawValue = this.value;
+            const trimmed = rawValue.trim();
+            const now = Date.now();
+            const delta = now - lastInputTime;
+            const addedChars = rawValue.length - lastValueLength;
+            lastValueLength = rawValue.length;
+
+            if (!trimmed) {
+                resetManualTracker();
+                return;
+            }
+
+            // Deteksi input cepat dari mesin barcode atau paste
+            if (e.inputType === 'insertFromPaste' || addedChars >= 3) {
+                fastKeyCount = Math.max(fastKeyCount, 4);
+            } else if (lastInputTime > 0 && delta <= SCAN_CHAR_INTERVAL_MS && addedChars > 0) {
+                fastKeyCount++;
+            } else if (delta > SCAN_CHAR_INTERVAL_MS) {
+                fastKeyCount = 0;
+            }
+
+            lastInputTime = now;
+
+            // 1. Jika format cocok dengan UUID lengkap (36 karakter), proses otomatis
+            //    Diberi jeda singkat 80ms untuk menyerap karakter Enter/Tab susulan jika ada
+            if (UUID_REGEX.test(trimmed) || (trimmed.length >= UUID_LENGTH && fastKeyCount >= 3)) {
+                scanTimer = setTimeout(() => submitManualCode(true), 80);
+                return;
+            }
+
+            // 2. Untuk kode non-UUID dari mesin barcode tanpa karakter Enter
+            if (fastKeyCount >= 3 && trimmed.length >= 4) {
+                scanTimer = setTimeout(() => submitManualCode(true), SCAN_IDLE_SUBMIT_MS);
             }
         });
 
-        // tanpa enter
-        manualCodeInput.addEventListener('input', function () {
-            clearTimeout(scanTimer);
-            const code = manualCodeInput.value.trim();
+        // Tangani karakter terminator pada input manual (Enter, Tab, Ctrl+J / Ctrl+M)
+        manualCodeInput.addEventListener('keydown', function(e) {
+            const hasValue = this.value.trim().length > 0;
+            const isCtrlTerminator = e.ctrlKey && (e.key.toLowerCase() === 'j' || e.key.toLowerCase() === 'm');
+            const isTerminator = e.key === 'Enter' || e.key === 'Tab' || isCtrlTerminator;
 
-            if (code.length >= UUID_LENGTH) {
-                scanTimer = setTimeout(submitScan, 80);
+            if (!hasValue && isTerminator && (Date.now() - lastAutoSubmittedAt < 500)) {
+                e.preventDefault();
+                return;
+            }
+
+            if (e.key === 'Enter' || (e.key === 'Tab' && hasValue) || (isCtrlTerminator && hasValue)) {
+                e.preventDefault();
+                submitManualCode(false);
+            }
+        });
+
+        // Listener global agar mesin barcode tetap terbaca meskipun kursor tidak fokus di kotak input manual
+        document.addEventListener('keydown', function(e) {
+            const target = e.target;
+            if (target === manualCodeInput) return;
+
+            const isEditableTarget = target && (
+                target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                target.isContentEditable
+            );
+            if (isEditableTarget) return;
+
+            const isCtrlTerminator = e.ctrlKey && (e.key.toLowerCase() === 'j' || e.key.toLowerCase() === 'm');
+            const isTerminator = e.key === 'Enter' || e.key === 'Tab' || isCtrlTerminator;
+
+            if (isTerminator) {
+                // Abaikan terminator susulan tepat setelah auto-submit
+                if (!globalBuffer && (Date.now() - lastAutoSubmittedAt < 500)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
+
+                if (globalBuffer.length >= 4 || globalFastKeyCount >= 2) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    flushGlobalScan(false);
+                } else {
+                    resetGlobalTracker();
+                }
+                return;
+            }
+
+            // Tangkap karakter tunggal yang dicetak oleh keyboard/barcode scanner
+            if (e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                // Jangan mulai buffer jika diawali spasi (mis. user menekan Space pada tombol)
+                if (!globalBuffer && e.key === ' ') return;
+
+                const now = Date.now();
+                const delta = now - globalLastKeyTime;
+
+                if (globalBuffer.length > 0 && delta <= SCAN_CHAR_INTERVAL_MS) {
+                    globalFastKeyCount++;
+                    e.preventDefault(); // Cegah tombol/select terpicu saat burst scan berlangsung
+                } else if (globalBuffer.length > 0 && delta > SCAN_CHAR_INTERVAL_MS) {
+                    resetGlobalTracker();
+                }
+
+                globalBuffer += e.key;
+                globalLastKeyTime = now;
+
+                if (globalScanTimer) {
+                    clearTimeout(globalScanTimer);
+                    globalScanTimer = null;
+                }
+
+                const trimmedBuffer = globalBuffer.trim();
+                if (UUID_REGEX.test(trimmedBuffer)) {
+                    globalScanTimer = setTimeout(() => flushGlobalScan(true), 80);
+                } else if (globalFastKeyCount >= 3 && trimmedBuffer.length >= 4) {
+                    globalScanTimer = setTimeout(() => flushGlobalScan(true), SCAN_IDLE_SUBMIT_MS);
+                } else {
+                    // Reset buffer jika bukan rangkaian ketikan cepat scanner
+                    globalScanTimer = setTimeout(() => resetGlobalTracker(), SCAN_IDLE_SUBMIT_MS);
+                }
             }
         });
 
         function processScan(decodedText) {
+            const cleanCode = String(decodedText || '').trim();
+            if (!cleanCode) return;
+
             // Prevent multiple scans
             if (window.isScanning) return;
             window.isScanning = true;
@@ -211,10 +393,11 @@
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
+                    "Accept": "application/json",
                     "X-CSRF-TOKEN": csrfToken
                 },
                 body: JSON.stringify({
-                    unique_code: decodedText,
+                    unique_code: cleanCode,
                     shift_id: shiftId,
                     mode: scanMode
                 })
@@ -231,11 +414,17 @@
                 showError("Terjadi kesalahan koneksi.");
             })
             .finally(() => {
-                setTimeout(() => { window.isScanning = false; }, 2000); // 2 seconds cooldown
+                setTimeout(() => {
+                    window.isScanning = false;
+                    if (lastScanSource === 'hardware' && manualCodeInput) {
+                        manualCodeInput.focus({ preventScroll: true });
+                    }
+                }, 2000); // 2 seconds cooldown
             });
         }
 
         function onScanSuccess(decodedText, decodedResult) {
+            lastScanSource = 'camera';
             processScan(decodedText);
         }
 
@@ -287,7 +476,12 @@
                     title: status === 'warning' ? 'Perhatian' : 'Berhasil',
                     text: message,
                     timer: 2500,
-                    showConfirmButton: false
+                    showConfirmButton: false,
+                    didClose: () => {
+                        if (lastScanSource === 'hardware' && manualCodeInput) {
+                            manualCodeInput.focus({ preventScroll: true });
+                        }
+                    }
                 });
             }
         }
@@ -308,7 +502,12 @@
                     title: 'Gagal',
                     text: msg,
                     timer: 2500,
-                    showConfirmButton: false
+                    showConfirmButton: false,
+                    didClose: () => {
+                        if (lastScanSource === 'hardware' && manualCodeInput) {
+                            manualCodeInput.focus({ preventScroll: true });
+                        }
+                    }
                 });
             }
         }

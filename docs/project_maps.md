@@ -1,6 +1,6 @@
 # Peta Arsitektur & Indeks Komponen Proyek (Project Maps)
 
-> **Terakhir Diperbarui:** 19 November 2026 (Fitur Penanda Hari Libur Akhir Pekan / Weekend)
+> **Terakhir Diperbarui:** 8 Desember 2026 (Perbaikan JS Deteksi Universal Mesin Barcode Scanner)
 
 ---
 
@@ -328,7 +328,7 @@
 - [welcome.blade.php](file:///d:/Webproject/absensi_qr_sekolah/resources/views/welcome.blade.php): Landing page utama sistem absensi sekolah.
 - [dashboard.blade.php](file:///d:/Webproject/absensi_qr_sekolah/resources/views/dashboard.blade.php): Dashboard ringkasan kehadiran hari ini, statistik siswa/guru, dan widget status WA Gateway.
 - [public/attendance/index.blade.php](file:///d:/Webproject/absensi_qr_sekolah/resources/views/public/attendance/index.blade.php): Portal publik pengecekan kehadiran mandiri tanpa login.
-- [scanner/index.blade.php](file:///d:/Webproject/absensi_qr_sekolah/resources/views/scanner/index.blade.php): Antarmuka scanner QR Code berbasis kamera / USB barcode scanner (pilihan shift & mode masuk/pulang).
+- [scanner/index.blade.php](file:///d:/Webproject/absensi_qr_sekolah/resources/views/scanner/index.blade.php): Antarmuka scanner QR Code berbasis kamera webcam maupun mesin barcode scanner eksternal (mendukung mode Enter, Tab, Ctrl+J/M, Paste, deteksi burst/idle tanpa Enter, serta pembacaan global tanpa harus fokus di kotak input).
 - [guests/index.blade.php](file:///d:/Webproject/absensi_qr_sekolah/resources/views/guests/index.blade.php): Halaman buku tamu digital untuk check-in dan check-out tamu.
 - **Master Data (`resources/views/master/`):**
   - `levels/`: [index.blade.php](file:///d:/Webproject/absensi_qr_sekolah/resources/views/master/levels/index.blade.php), `create.blade.php`, `edit.blade.php` (Master jenjang/tingkat).
