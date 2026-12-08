@@ -144,6 +144,8 @@
         // Manual Input Logic
         const manualCodeInput = document.getElementById('manual_code');
         const manualSubmitBtn = document.getElementById('btn-manual-submit');
+        let scanTimer = null;
+        const UUID_LENGTH = 36;
 
         manualSubmitBtn.addEventListener('click', function() {
             const code = manualCodeInput.value.trim();
@@ -165,10 +167,21 @@
             }
         });
 
+        // Otomatis Enter
         manualCodeInput.addEventListener('keypress', function(e) {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 manualSubmitBtn.click();
+            }
+        });
+
+        // tanpa enter
+        manualCodeInput.addEventListener('input', function () {
+            clearTimeout(scanTimer);
+            const code = manualCodeInput.value.trim();
+
+            if (code.length >= UUID_LENGTH) {
+                scanTimer = setTimeout(submitScan, 80);
             }
         });
 
